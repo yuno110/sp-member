@@ -15,6 +15,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.IThrowableProxy;
+import ch.qos.logback.classic.turbo.TurboFilter;
 import ch.qos.logback.core.Appender;
 import ch.qos.logback.core.ConsoleAppender;
 import ch.qos.logback.core.read.ListAppender;
@@ -23,8 +24,7 @@ import com.example.member.member.dto.ProfileCreateRequest;
 import com.example.member.member.repository.MemberRepository;
 import com.example.member.member.service.MemberService;
 import com.example.member.support.TestTokenFactory;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import java.io.InputStream;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -35,6 +35,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
+import javax.xml.parsers.DocumentBuilderFactory;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,6 +56,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.util.ClassUtils;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
 
 /**
  * {@code src/main/resources/logback-spring.xml} 이 프로필 등록·닉네임 변경의 UNIQUE 충돌({@code uk_member_nickname}·
@@ -82,6 +86,9 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
  * <p>픽스처의 {@code accountId} 는 341~349 를 쓴다(M-17). <b>정리는 seed 를 뺀 전체 행을 지운다</b> — sp-docs/tech-stack.md
  * §5.3 이 적은 member 의 방식이다. 다른 커넥션에서 넣은 행은 요청의 롤백과 무관하게 커밋되어 남으므로, 정리가 지우지 않으면 같은
  * JVM 의 다음 테스트에 남는다.
+ *
+ * <p>운영 프로파일의 INFO 문턱은 설정 파일의 내용과, 이 테스트 프로파일의 로거 컨텍스트에 문턱이 남지 않았는지로 본다
+ * (sp-docs/plan/phase2-auth-member.md M-18 — AU-26 의 (e)·(g)). 문턱이 실제로 줄을 막는지는 이 JVM 의 컨텍스트로 재지 않는다.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -101,6 +108,12 @@ class LogbackSpringConfigTest {
 
 	/** 「그 요청이 남긴 줄」 에서 빼는 SQL·바인드 로거 (M-17 의 검증 표). */
 	private static final List<String> SQL_AND_BIND_LOGGERS = List.of("org.hibernate.SQL", "org.hibernate.orm.jdbc.bind");
+
+	/** 운영 블록에 거는 INFO 문턱의 클래스 (sp-docs/conventions.md §8.2). */
+	private static final String THRESHOLD_FILTER = "com.example.member.global.config.InfoThresholdLogFilter";
+
+	/** 프로파일을 가리지 않는 UNIQUE 충돌의 필터 클래스 (sp-docs/conventions.md §8.1). */
+	private static final String UNIQUE_CONFLICT_FILTER = "com.example.member.global.config.ExpectedUniqueConflictLogFilter";
 
 	@DynamicPropertySource
 	static void jwtPublicKey(DynamicPropertyRegistry registry) {
@@ -271,18 +284,93 @@ class LogbackSpringConfigTest {
 	}
 
 	/**
-	 * 검증 표 <b>「{@code logback-spring.xml} 의 내용」</b> — {@code <springProfile>} 이 없다 (sp-docs/tech-stack.md §4.8). 필터는
-	 * 모든 프로파일에 같다. 프로파일마다 컨텍스트를 띄워 보는 테스트는 logback 의 초기화가 한 번뿐이라 실행 순서에 기댈 수 있어 파일을
-	 * 읽어 본다(AU-25 의 같은 줄과 같다). 대소문자를 가리지 않고 찾는다 — logback 은 요소 이름을 대소문자 없이 맞춘다(AU-25 의
-	 * logback-core {@code ElementSelector} 읽기).
+	 * 검증 표 <b>「{@code logback-spring.xml} 의 내용」</b> (sp-docs/plan/phase2-auth-member.md M-18 — AU-26 의 (e),
+	 * sp-docs/tech-stack.md §4.8). 운영 블록({@code <springProfile name="prod">})에는 INFO 문턱 하나만 있고, UNIQUE 충돌의 필터는
+	 * 블록 밖 — 설정의 바로 아래 — 에 있다 (sp-docs/conventions.md §8.1·§8.2). M-17 의 「{@code <springProfile>} 이 없다」 는 이
+	 * 단언이 대신한다.
+	 *
+	 * <p>프로파일마다 컨텍스트를 띄워 보지 않고 파일을 XML 로 읽는다 — 테스트는 한 JVM 의 로거 컨텍스트를 나눠 쓰고 Boot 는 로깅을 한
+	 * 번 초기화하면 다시 하지 않아, 운영 블록이 읽히는지는 실행 순서에 달린다. 요소 이름은 대소문자를 가리지 않고 맞춘다 — logback 이
+	 * 그렇게 맞춘다(AU-25 의 logback-core {@code ElementSelector} 읽기). 클래스 이름은 리터럴로 적고, 그 이름으로 읽은 클래스가
+	 * logback 의 TurboFilter 인지도 본다 — 아니면 logback 이 그 줄을 걸지 못한다. 문턱의 판정은 {@code InfoThresholdLogFilterTest} 가
+	 * 본다.
 	 */
 	@Test
-	@DisplayName("logback-spring.xml 은 springProfile 로 가르지 않는다")
-	void 설정_파일은_프로파일로_가르지_않는다() throws IOException {
+	@DisplayName("logback-spring.xml 의 운영 블록에는 INFO 문턱 하나만 있고, UNIQUE 충돌의 필터는 블록 밖에 있다")
+	void 설정_파일의_운영_블록에는_문턱_하나만_있다() throws Exception {
 		ClassPathResource file = new ClassPathResource("logback-spring.xml");
-
 		assertThat(file.exists()).as("Boot 가 읽는 자리에 설정 파일이 있다").isTrue();
-		assertThat(file.getContentAsString(StandardCharsets.UTF_8)).doesNotContainIgnoringCase("<springProfile");
+		Element configuration;
+		try (InputStream in = file.getInputStream()) {
+			configuration = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(in).getDocumentElement();
+		}
+
+		List<Element> 운영_블록 = 요소(configuration, "springProfile");
+		assertThat(운영_블록).as("springProfile 요소는 운영 블록 하나다").hasSize(1);
+		assertThat(운영_블록.get(0).getAttribute("name")).as("그 블록은 운영 프로파일의 것이다").isEqualTo("prod");
+		List<Element> 블록의_자식 = 자식_요소(운영_블록.get(0));
+		assertThat(블록의_자식).as("운영 블록의 자식 요소는 하나다").hasSize(1);
+		Element 문턱 = 블록의_자식.get(0);
+		assertThat(문턱.getTagName()).as("그 자식은 turboFilter 다").isEqualToIgnoringCase("turboFilter");
+		assertThat(문턱.getAttribute("class")).as("그 turboFilter 는 INFO 문턱이다").isEqualTo(THRESHOLD_FILTER);
+		ClassLoader loader = getClass().getClassLoader();
+		assertThat(ClassUtils.isPresent(THRESHOLD_FILTER, loader)).as("그 이름의 클래스가 있다").isTrue();
+		assertThat(TurboFilter.class).as("그 이름으로 읽은 클래스는 logback 의 TurboFilter 다")
+				.isAssignableFrom(ClassUtils.resolveClassName(THRESHOLD_FILTER, loader));
+
+		List<Element> turboFilters = 요소(configuration, "turboFilter");
+		assertThat(turboFilters).filteredOn(element -> THRESHOLD_FILTER.equals(element.getAttribute("class")))
+				.as("INFO 문턱은 운영 블록 안의 그것뿐이다 — 블록 밖에 두면 로컬·테스트의 DEBUG·TRACE 까지 막는다")
+				.containsExactly(문턱);
+		assertThat(turboFilters).filteredOn(element -> UNIQUE_CONFLICT_FILTER.equals(element.getAttribute("class")))
+				.as("UNIQUE 충돌의 필터는 블록 밖 — 설정의 바로 아래 — 에 있다. 모든 프로파일에 같다 (§8.1)")
+				.singleElement()
+				.satisfies(element -> assertThat(element.getParentNode()).isSameAs(configuration));
+	}
+
+	/**
+	 * 검증 표 <b>「테스트 프로파일의 「남지 않음」 단언」</b> (sp-docs/plan/phase2-auth-member.md M-18 — AU-26 의 (g),
+	 * sp-docs/conventions.md §8.2 의 「테스트의 요건」). 테스트는 한 JVM 의 로거 컨텍스트를 나눠 쓰고 Boot 는 로깅을 한 번 초기화하면
+	 * 다시 하지 않는다 — 운영 프로파일의 컨텍스트가 먼저 로깅을 초기화하면 운영 블록의 문턱이 공유 컨텍스트에 남아, 이 클래스와
+	 * {@code GlobalExceptionHandlerTest} 처럼 수준을 TRACE 로 낮춰 줄을 잡는 테스트의 받는 쪽이 빈다. 그 테스트들은 줄과 값이 없다는
+	 * 것을 단언하므로 문턱이 남아도 녹색이다 — 그러면 M-17 의 변이 「잡는 코드가 충돌을 닉네임과 함께 로그로 남긴다(수준을 낮춰 다시
+	 * 남기는 것 포함)」 가 녹색으로 산다. 그래서 공유 컨텍스트에 문턱이 없고, TRACE 로 둔 로거의 지어낸 DEBUG·TRACE 줄이 실제로
+	 * 잡히는 것을 본다.
+	 *
+	 * <p>문턱이 남지 않게 하는 것은 운영 프로파일로 띄우는 테스트({@code ProdProfileTest}·
+	 * {@code LoggingStartupGuardRegistrationTest})가 끝날 때 하는 일이다 — 이 단언은 그것을 하지 않는다. 받는 쪽만 단 지어낸 로거를
+	 * 쓰고 부모로 넘기지 않아, 그 줄이 콘솔에 나가지 않는다.
+	 */
+	@Test
+	@DisplayName("테스트 프로파일의 로거 컨텍스트에는 INFO 문턱이 없고, TRACE 로 둔 로거의 DEBUG·TRACE 줄이 잡힌다")
+	void 테스트_프로파일에는_INFO_문턱이_남지_않는다() {
+		LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
+		assertThat(context.getTurboFilterList())
+				.as("공유 로거 컨텍스트에 운영 블록의 문턱이 없다")
+				.noneMatch(InfoThresholdLogFilter.class::isInstance);
+
+		Logger probe = context.getLogger(LogbackSpringConfigTest.class.getName() + ".threshold-probe");
+		ListAppender<ILoggingEvent> 잡은_줄 = new ListAppender<>();
+		잡은_줄.start();
+		Level original = probe.getLevel();
+		boolean additive = probe.isAdditive();
+		probe.setLevel(Level.TRACE);
+		probe.setAdditive(false);
+		probe.addAppender(잡은_줄);
+		try {
+			probe.debug("m18-made-up-debug");
+			probe.trace("m18-made-up-trace");
+		} finally {
+			probe.detachAppender(잡은_줄);
+			probe.setAdditive(additive);
+			probe.setLevel(original);
+			잡은_줄.stop();
+		}
+
+		assertThat(잡은_줄.list)
+				.as("TRACE 로 둔 로거의 DEBUG·TRACE 줄이 잡힌다")
+				.extracting(ILoggingEvent::getLevel, ILoggingEvent::getFormattedMessage)
+				.containsExactly(tuple(Level.DEBUG, "m18-made-up-debug"), tuple(Level.TRACE, "m18-made-up-trace"));
 	}
 
 	// --- 도우미 ---
@@ -385,6 +473,31 @@ class LogbackSpringConfigTest {
 
 	private static String bearer(long accountId) {
 		return "Bearer " + TestTokenFactory.accessToken(accountId, "USER");
+	}
+
+	/** {@code root} 아래의 요소 가운데 이름이 {@code name} 인 것 — logback 처럼 대소문자를 가리지 않는다. */
+	private static List<Element> 요소(Element root, String name) {
+		NodeList nodes = root.getElementsByTagName("*");
+		List<Element> found = new ArrayList<>();
+		for (int i = 0; i < nodes.getLength(); i++) {
+			Element element = (Element) nodes.item(i);
+			if (element.getTagName().equalsIgnoreCase(name)) {
+				found.add(element);
+			}
+		}
+		return found;
+	}
+
+	/** {@code parent} 의 바로 아래 요소. 주석과 공백은 요소가 아니다. */
+	private static List<Element> 자식_요소(Element parent) {
+		NodeList nodes = parent.getChildNodes();
+		List<Element> found = new ArrayList<>();
+		for (int i = 0; i < nodes.getLength(); i++) {
+			if (nodes.item(i) instanceof Element element) {
+				found.add(element);
+			}
+		}
+		return found;
 	}
 
 	/**

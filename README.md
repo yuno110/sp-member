@@ -164,6 +164,8 @@ rate-limit:
 
 **개인키 관련 환경변수가 없다.** 이 서비스는 서명하지 않으므로 `JWT_PRIVATE_KEY_LOCATION`을 쓰지 않는다. 공개키는 커밋된 `classpath:jwt-public.pem`이다.
 
+`prod`는 INFO 미만의 로그를 버린다(`logback-spring.xml`의 운영 블록). 그 문턱을 비켜 가는 설정 가운데 `sp-docs/conventions.md` §8.2의 가드 표에 든 것이 하나라도 있으면 `LoggingStartupGuard`가 `prod`의 기동을 실패시킨다 — 예를 들어 환경변수 `LOGGING_CONFIG`, Connector/J의 진단 속성(`profileSQL` 등)을 붙인 `DB_URL`, 값을 싣는 `-Xlog` 선택(`-Xlog:exceptions=info` 등)을 넣은 `JAVA_TOOL_OPTIONS`다. 막는 키와 꼴은 §8.2가 정본이고, 가드가 이름으로 모르는 길은 남는다(§8.2 「남는 것」).
+
 시간대는 실행 환경이 정한다. 환경변수로 넘길 것은 없고, JVM이 KST가 아니어도 DB 경계는 고정된다 (`sp-docs/tech-stack.md` §6.2).
 
 ### `prod` 프로파일
