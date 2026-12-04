@@ -14,7 +14,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 /**
  * 버리는 조건을 MySQL 의 문면으로 고정한다 (sp-docs/plan/phase2-auth-member.md M-17 의 완료 기준 (f), 검증 표의 단위 줄).
  * H2 의 녹색은 MySQL 의 문면에서 맞춘다는 근거가 아니다 — 실제 출력은 {@link LogbackSpringConfigTest} 가 H2 로 보고, 실 MySQL 은
- * 이 항목이 재지 않는다 (I-15 가 잰다).
+ * 2026-11-25 에 I-15 가 쟀다 (sp-docs/conventions.md §8.1 의 「무엇이 남나」).
  *
  * <p>중복 키 위반의 문면은 MySQL 의 모양({@code Duplicate entry '…' for key '<테이블>.<제약>'}, sp-docs/conventions.md §8.1)이다.
  * 다른 SQL 오류의 문면도 MySQL 의 모양으로 적었다 — 열 폭·NOT NULL 위반은 M-17 의 완료 기준 (b) 가 드는 「그 밖의 SQL 오류」 의
