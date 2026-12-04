@@ -565,7 +565,8 @@ class MemberServiceTest {
 	/**
 	 * <b>중복 검사의 제외 기준이 {@code accountId} 라는 것을 고정한다</b>
 	 * (sp-docs/requirements/member.md §7). 값 동일성으로 제외하면 운영 콜레이션
-	 * ({@code utf8mb4_general_ci}, sp-docs/tech-stack.md §4.1)에서 {@code abcde} 를 쥔 사용자가
+	 * ({@code member} 표의 {@code utf8mb4_0900_ai_ci} — 2026-11-20 에 I-08 이 실 MySQL 에서 읽었다,
+	 * sp-docs/tech-stack.md §4.1)에서 {@code abcde} 를 쥔 사용자가
 	 * {@code ABCDE} 로 바꿀 때 사전 검사가 <b>자기 행</b>을 찾아 409 {@code M003} 이 나가는데,
 	 * {@code uk_member_nickname} 은 같은 행이라 그 UPDATE 를 허용한다 — §7 이 금지한 것이다.
 	 * 그 규칙을 지키는 것이 지금은 javadoc 뿐이어서 이 테스트를 둔다.
@@ -615,7 +616,7 @@ class MemberServiceTest {
 		@DisplayName("자기 닉네임의 대소문자만 바꾸면 값 동일성 검사가 자기 행을 찾아도 200 이다")
 		void 대소문자만_바꾸는_변경() {
 			MemberServiceTest.this.memberService.register(264L, request("abcde"));
-			// 운영 콜레이션(utf8mb4_general_ci)에서는 값 동일성 사전 검사가 자기 행을 찾는다
+			// 운영 콜레이션(표의 utf8mb4_0900_ai_ci)에서는 값 동일성 사전 검사가 자기 행을 찾는다
 			willReturn(true).given(this.spyMemberRepository).existsByNickname("ABCDE");
 
 			MemberResponse updated = this.memberService.updateNickname(264L, update("ABCDE"));

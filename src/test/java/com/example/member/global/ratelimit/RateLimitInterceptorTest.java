@@ -21,7 +21,9 @@ import org.springframework.mock.web.MockHttpServletResponse;
  * sp-docs/plan/phase2-auth-member.md M-15(AU-19 와 같은 기준)의 검증 표다.
  *
  * <p>요청 하나를 직접 만들어 넘긴다. 서블릿 컨테이너가 {@code remoteAddr} 를 정하는 방식(Tomcat 의
- * 주소 처리)은 여기서 재현되지 않는다 — 실서버의 동작은 통합 측정이 본다(계획 §5.1).
+ * 주소 처리)은 여기서 재현되지 않는다 — 실서버에서는 2026-11-20 에 I-09 가 쟀다. 기동한 member 의
+ * check-nickname 에 {@code X-Forwarded-For} 를 요청마다 바꿔 보내도 헤더가 없는 대조군과 같이 한도를
+ * 넘은 요청부터 429 {@code C009} 였고, 원격 주소를 바꿀 때만 새로 셌다 (sp-docs/tech-stack.md §4.6).
  */
 class RateLimitInterceptorTest {
 

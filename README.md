@@ -178,7 +178,7 @@ rate-limit:
 | `spring.jpa.show-sql` · `logging.level.org.hibernate.*` | SQL·바인드 파라미터 로그는 로컬만 ON이다 (`sp-docs/nfr.md` §5) |
 
 ```bash
-java -jar build/libs/member-service.jar --spring.profiles.active=prod
+java -jar build/libs/member-service-0.0.1-SNAPSHOT.jar --spring.profiles.active=prod
 ```
 
 ## 공개키 배치
