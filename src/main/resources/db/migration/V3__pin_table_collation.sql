@@ -1,0 +1,21 @@
+-- 정본: sp-docs/domain-model.md §7 (문장), sp-docs/tech-stack.md §4.1 (까닭과 이미 깔린 DB 에서 하는 일)
+-- 버전 번호는 계획이 배정했다 (sp-docs/plan/phase2-auth-member.md §2, D-41)
+--
+-- member 가 utf8mb4 로 만든 표에 콜레이션을 적는다. 그런 표는 member 하나다 — V1 이 만들고 V2 는 행만
+-- 넣는다. V1 의 표 선언은 문자셋만 적었다(DEFAULT CHARSET = utf8mb4). 그래서 표는 스키마(CREATE DATABASE)의
+-- 콜레이션이 아니라 서버의 default_collation_for_utf8mb4 를 받았다. 닉네임의 유일성과 중복 검사가 그
+-- 콜레이션으로 닉네임을 비교하므로(sp-docs/requirements/member.md §7) 서버의 기본이 다른 곳에 깔면 그
+-- 비교가 달라질 수 있었다. 아래 문장은 COLLATE 를 적어 값을 정한다 — COLLATE 를 빼면 다시 서버의
+-- 기본을 받는다 (sp-docs/domain-model.md §7).
+--
+-- V1 에 COLLATE 를 더하지 않고 이 파일을 더한다. V1 은 이미 적용된 파일이라 고치면 Flyway 가 보관한
+-- 체크섬과 어긋나 다음 기동이 실패한다 (sp-docs/plan/phase1.md §2.4).
+-- flyway_schema_history 는 넣지 않는다. member 의 마이그레이션이 아니라 Flyway 가 만든 표다.
+--
+-- 이미 깔린 DB 에서 하는 일과 실패한 뒤 Flyway 의 repair 로 다시 돌리는 법은 sp-docs/tech-stack.md §4.1 에
+-- 있다.
+--
+-- H2(테스트, MySQL 모드)에서는 아무것도 하지 않는다. H2 는 이 문장을 읽고 버린다 — 표가 있는지도
+-- 보지 않고 콜레이션도 바꾸지 않는다. 그래서 테스트는 이 버전이 flyway_schema_history 에 성공으로
+-- 남았는지만 본다. CHARACTER SET 을 CHARSET 으로 줄이면 H2 가 구문 오류를 낸다 (sp-docs/domain-model.md §7).
+ALTER TABLE member CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;

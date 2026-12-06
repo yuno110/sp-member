@@ -18,7 +18,8 @@ import org.springframework.core.env.Environment;
 
 /**
  * 테스트 실행 환경 자체를 검증한다. 정본이 환경 클래스의 몫으로 적은 것들을 본다 — 실행 중
- * DataSource URL, 저장된 테이블명, 스키마 출처 (sp-docs/plan/phase1.md §5 M-03).
+ * DataSource URL, 저장된 테이블명, 스키마 출처 (sp-docs/plan/phase1.md §5 M-03). 표의 콜레이션을
+ * 적는 {@code V3} 가 적용됐는지도 스키마 출처의 이력에서 본다 (sp-docs/plan/phase2-auth-member.md M-23).
  *
  * <p>이것들은 조용히 어긋나는 것들이라 개별 테스트가 초록이어도 실제로는 검증이 꺼져
  * 있을 수 있다 (sp-docs/tech-stack.md §5).
@@ -77,11 +78,16 @@ class TestDatabaseEnvironmentTest {
 	 * <b>프로파일이 실제로 {@code validate} 를 싣고 있는지</b>와 <b>지금 있는 테이블이 Flyway 가
 	 * 만든 것인지</b>를 함께 본다.
 	 *
+	 * <p><b>{@code V3} 는 이 이력으로만 보인다</b> (sp-docs/plan/phase2-auth-member.md M-23). 표의
+	 * 콜레이션을 적는 파일인데 H2 는 그 문장을 읽고 아무것도 하지 않는다 (sp-docs/domain-model.md §7).
+	 * 파일 이름이 Flyway 의 꼴을 어기면 Flyway 가 그 파일을 건너뛰고 기동은 성공한다. 포함으로 보므로
+	 * 뒤에 버전이 늘어도 깨지지 않는다.
+	 *
 	 * <p>엔티티에만 있는 컬럼으로 기동이 실패하는지는 <b>완료 기준</b>이고 손으로 확인한다 —
 	 * 테스트가 자기 엔티티를 바꿀 수 없다 (sp-docs/process/review-policy.md §5.3).
 	 */
 	@Test
-	@DisplayName("스키마는 Flyway 가 만들고 ddl-auto 는 validate 다")
+	@DisplayName("스키마는 Flyway 가 만들고(V1·V3 가 성공으로 적용됐다) ddl-auto 는 validate 다")
 	void 스키마_출처가_Flyway_하나다() throws Exception {
 		assertThat(environment.getProperty("spring.jpa.hibernate.ddl-auto"))
 				.as("application-test.yml 의 ddl-auto 가 실제 컨텍스트에 실려 있다")
@@ -100,6 +106,9 @@ class TestDatabaseEnvironmentTest {
 		assertThat(applied)
 				.as("V1__create_member.sql 이 member 테이블을 만든다")
 				.contains("1");
+		assertThat(applied)
+				.as("V3 가 성공으로 적용됐다 — 이름이 V<버전>__<설명>.sql 꼴을 어기면 Flyway 는 그 파일을 건너뛴다")
+				.contains("3");
 	}
 
 }
