@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
@@ -47,14 +48,15 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 /**
- * sp-docs/plan/phase1.md §5 M-04 의 "검증" 표를 테스트로 옮긴 것이다.
+ * sp-docs/plan/phase1.md §5 M-04 의 "검증" 표를 테스트로 옮긴 것이다. CORS 처리가 거부한 요청의
+ * 응답은 sp-docs/plan/phase2-auth-member.md 의 M-24 가 더했다.
  *
  * <p>업무 경로의 정본은 sp-docs/api-contract.md §3, 인프라 경로는 sp-docs/security.md §5.1.1,
  * 인증 실패 코드의 경계는 sp-docs/api-contract.md §8.5 다.
  *
- * <p><b>업무 컨트롤러는 아직 없다</b>(M-05~M-10). 그래서 무인증 경로의 기대값을 "200"이 아니라
- * <b>"401 이 아님"</b>으로 둔다 — 인가를 통과하면 그 뒤는 매핑 없음(404)이 된다. 컨트롤러가
- * 생겨도 이 단언은 그대로 유효하다.
+ * <p>무인증 경로의 기대값을 "200"이 아니라 <b>"401 이 아님"</b>으로 둔다 — 이 테스트가 보는 것은
+ * 인가 규칙이 그 경로를 여는지다. 인가를 지난 뒤의 상태는 핸들러가 정하고, 이 테스트가 보는 것이
+ * 아니다.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -230,7 +232,7 @@ class SecurityConfigTest {
 	 * {@code role} 열거 값의 출처를 고정한다. <b>기대값은 위와 같은 이유로 리터럴이다.</b>
 	 *
 	 * <p>이 집합이 member 안에서 열거를 적는 자리이고 {@code ClaimContractValidator} 가 그것만
-	 * 쓴다 (sp-docs/plan/phase1.md §5 M-12). 값이 §6 에서 어긋나면 auth 가 발급한 토큰이
+	 * 쓴다 (sp-docs/plan/phase1.md 의 M-12). 값이 §6 에서 어긋나면 auth 가 발급한 토큰이
 	 * 거부되거나 계약 밖 토큰이 통과한다.
 	 */
 	@Test
@@ -344,7 +346,7 @@ class SecurityConfigTest {
 
 	/**
 	 * 열거 밖 {@code role} 은 서명이 유효해도 <b>계약 위반 토큰</b>이다 — §6 이 소비자에게 값
-	 * 검증을 요구한다 (sp-docs/plan/phase1.md §5 M-12).
+	 * 검증을 요구한다 (sp-docs/plan/phase1.md 의 M-12).
 	 */
 	@Test
 	@DisplayName("role 이 열거 밖인 토큰은 401 A002 다")
@@ -511,6 +513,42 @@ class SecurityConfigTest {
 				.andExpect(status().isForbidden());
 	}
 
+	/**
+	 * CORS 처리가 거부한 요청은 공통 응답 형식(sp-docs/api-contract.md §7)이 아닌 평문 403 을 받는다 —
+	 * 정본이 받아들인 예외이고, 대상·응답·까닭은 sp-docs/security.md §1.1 이다. 모양은 프레임워크가
+	 * 정하므로 판이 바뀌어 달라지면 그 문단이 거짓이 된다 — 상태·본문·{@code Content-Type}·
+	 * {@code Access-Control-Allow-Origin} 가운데 하나가 달라지면 이 테스트가 빨개진다. 다른 CORS 헤더는
+	 * 보지 않는다 — {@code Access-Control-Allow-Origin} 이 없으면 브라우저가 그 헤더들을 쓰지 않는다.
+	 *
+	 * <p>업무 경로로 보낸다 — 메서드를 가리지 않고 연 경로({@code /actuator/health} 등)는 CORS 를
+	 * MVC 에만 둔 배치에서도 같은 403 이라, 그 경로로는 그 배치를 가려내지 못한다.
+	 */
+	@Test
+	@DisplayName("허용하지 않은 오리진의 preflight 는 평문 403 이고 Content-Type·Access-Control-Allow-Origin 이 없다")
+	void cors_가_거부한_preflight_는_평문_403_이다() throws Exception {
+		this.mockMvc.perform(options("/api/v1/members")
+						.header(HttpHeaders.ORIGIN, "http://not-allowed.example")
+						.header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST"))
+				.andExpect(cors_거부_응답());
+	}
+
+	/**
+	 * CORS 처리는 토큰 검사보다 앞이다 (sp-docs/security.md §1.1). 디코더가 거부하는 토큰을 실은 단순
+	 * 요청이 위와 같은 403 이다 — 토큰 검사가 앞이면 401 {@code A002} 가 된다. 유효한 토큰은 어느
+	 * 순서로든 토큰 검사를 지나므로 이 순서를 가리지 못한다.
+	 *
+	 * <p>핸들러와 요청 수 카운터에 닿지 않는다는 것은 여기서 단언하지 않는다 — 까닭은
+	 * sp-docs/plan/phase2-auth-member.md 의 AU-33 과 M-24 가 적는다.
+	 */
+	@Test
+	@DisplayName("허용하지 않은 오리진의 요청은 틀린 토큰을 실어도 401 이 아니라 같은 403 이다")
+	void cors_처리는_토큰_검사보다_앞이다() throws Exception {
+		this.mockMvc.perform(get("/api/v1/members/me")
+						.header(HttpHeaders.ORIGIN, "http://not-allowed.example")
+						.header(HttpHeaders.AUTHORIZATION, "Bearer notajwt"))
+				.andExpect(cors_거부_응답());
+	}
+
 	private String bearer() {
 		return "Bearer " + TestTokenFactory.accessToken(ACCOUNT_ID, "ADMIN");
 	}
@@ -543,11 +581,27 @@ class SecurityConfigTest {
 				.noneSatisfy(value -> assertThat(value).contains("JSESSIONID"));
 	}
 
-	/** 컨트롤러가 없는 경로는 404 가 되므로 "200"이 아니라 "401 이 아님"으로 단언한다. */
+	/**
+	 * 인가를 지난 뒤의 상태는 핸들러가 정하므로 "200"이 아니라 "401 이 아님"으로 단언한다. 내부 API 의 키
+	 * 없는 요청은 인가 전에 키 필터가 끊는다.
+	 */
 	private static ResultMatcher notUnauthorized() {
 		return result -> assertThat(result.getResponse().getStatus())
 				.as("인가 규칙이 빠지면 Boot 기본 동작으로 401 이 된다 (sp-docs/security.md §5.1.1)")
 				.isNotEqualTo(HttpStatus.UNAUTHORIZED.value());
+	}
+
+	/**
+	 * CORS 처리가 거부한 요청의 응답 (sp-docs/security.md §1.1) — 403, 본문은 평문
+	 * {@code Invalid CORS request} 그대로, {@code Content-Type} 과 {@code Access-Control-Allow-Origin}
+	 * 이 없다. 적은 차례대로 보고 처음 어긋난 것에서 멈춘다.
+	 */
+	private static ResultMatcher cors_거부_응답() {
+		return ResultMatcher.matchAll(
+				status().isForbidden(),
+				content().string("Invalid CORS request"),
+				header().doesNotExist(HttpHeaders.CONTENT_TYPE),
+				header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN));
 	}
 
 	/** 프로브 컨트롤러를 이 컨텍스트에만 등록한다 ({@link CurrentMemberProbeController} 주석 참조). */

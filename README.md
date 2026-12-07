@@ -27,7 +27,7 @@ git clone https://github.com/yuno110/sp-docs.git ../sp-docs
 | --- | --- |
 | 무슨 문서를 읽어야 하나 | `sp-docs/README.md` |
 | 지금 할 일 | [`docs/checklist.md`](docs/checklist.md) |
-| 작업 항목의 상세 | `sp-docs/plan/phase1.md` |
+| 작업 항목의 상세 | `sp-docs/plan/phase1.md`. 2차 항목(`D-20`이 세웠다)은 `sp-docs/plan/phase2-auth-member.md` |
 | 구현·테스트 절차 | `sp-docs/process/dev-workflow.md` |
 | 엔드포인트·에러 코드 | `sp-docs/api-contract.md` |
 | 엔티티·컬럼 | `sp-docs/domain-model.md` |
