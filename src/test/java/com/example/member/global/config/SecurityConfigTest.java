@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -49,7 +50,8 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 /**
  * sp-docs/plan/phase1.md §5 M-04 의 "검증" 표를 테스트로 옮긴 것이다. CORS 처리가 거부한 요청의
- * 응답은 sp-docs/plan/phase2-auth-member.md 의 M-24 가 더했다.
+ * 응답은 sp-docs/plan/phase2-auth-member.md 의 M-24 가, 401 의 {@code WWW-Authenticate} 는 같은 계획의
+ * M-25 가 더했다.
  *
  * <p>업무 경로의 정본은 sp-docs/api-contract.md §3, 인프라 경로는 sp-docs/security.md §5.1.1,
  * 인증 실패 코드의 경계는 sp-docs/api-contract.md §8.5 다.
@@ -67,6 +69,15 @@ class SecurityConfigTest {
 	private static final String ALLOWED_ORIGIN = "http://localhost:3000";
 
 	private static final long ACCOUNT_ID = 7L;
+
+	/**
+	 * sp-docs/api-contract.md §8.5 의 「{@code WWW-Authenticate}」 표 — {@code A001} 의 챌린지. 리터럴로 둔다 —
+	 * {@code ErrorCode} 에서 읽으면 그 표가 틀려도 녹색이다.
+	 */
+	private static final String A001_챌린지 = "Bearer realm=\"sp\"";
+
+	/** 같은 표 — {@code A002}·{@code A003} 의 챌린지. */
+	private static final String INVALID_TOKEN_챌린지 = "Bearer realm=\"sp\", error=\"invalid_token\"";
 
 	@DynamicPropertySource
 	static void jwtPublicKey(DynamicPropertyRegistry registry) {
@@ -201,13 +212,19 @@ class SecurityConfigTest {
 						HttpStatus.NOT_FOUND.value());
 	}
 
+	/**
+	 * 진입점의 인가 실패다. 그 403 은 {@code WWW-Authenticate} 를 싣지 않는다 — 토큰을 거부한 것이 아니다
+	 * (sp-docs/api-contract.md §8.5 의 「{@code WWW-Authenticate}」). 그 단언은 sp-docs/plan/phase2-auth-member.md
+	 * 의 M-25 가 더했다.
+	 */
 	@Test
-	@DisplayName("유효한 토큰으로도 health 외의 actuator 경로는 403 A004 다")
+	@DisplayName("유효한 토큰으로도 health 외의 actuator 경로는 403 A004 이고 WWW-Authenticate 를 싣지 않는다")
 	void actuator_는_인증해도_막힌다() throws Exception {
 		this.mockMvc.perform(get("/actuator/beans").header(HttpHeaders.AUTHORIZATION, bearer()))
 				.andExpect(status().isForbidden())
 				.andExpect(jsonPath("$.error.code").value("A004"))
-				.andExpect(jsonPath("$.error.message").value("권한이 없습니다."));
+				.andExpect(jsonPath("$.error.message").value("권한이 없습니다."))
+				.andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));
 	}
 
 	// --- 토큰 검증 (sp-docs/api-contract.md §6 §8.5) ---
@@ -408,8 +425,9 @@ class SecurityConfigTest {
 	 *
 	 * <p><b>케이스는 토큰 자체가 거부되는 것만 둔다</b> — 문법 위반, JWT 가 아님, 서명 불일치,
 	 * 만료. claim 계약 위반(예: 열거 밖 {@code role})은 여기서 단언하지 않는다 — M-14 가 그 결과는
-	 * 단언하지 말고 관측해 보고하라고 정했고, 무인증 경로의 그 응답은 같은 계획 §5.3 이 정본 개정으로
-	 * 넘겼다. member 는 그 계약을 디코더에서 집행한다(§8.5 의 블록인용).
+	 * 단언하지 말고 관측해 보고하라고 정했고, 정본은 무인증 경로의 그 응답을 약속하지 않는다
+	 * (sp-docs/api-contract.md §8.5 의 「무인증 경로에 실린 토큰」). member 는 그 계약을 디코더에서
+	 * 집행한다(§8.5 의 블록인용).
 	 */
 	@ParameterizedTest(name = "GET {0} + {1}")
 	@MethodSource("무인증_경로와_거부되는_토큰")
@@ -456,6 +474,77 @@ class SecurityConfigTest {
 		assertNoSession(this.mockMvc.perform(get("/api/v1/members/me")).andReturn());
 		assertNoSession(this.mockMvc.perform(get("/test/current-member")
 				.header(HttpHeaders.AUTHORIZATION, bearer())).andReturn());
+	}
+
+	// --- WWW-Authenticate (sp-docs/api-contract.md §8.5 의 「WWW-Authenticate」) ---
+
+	/**
+	 * 토큰 인증이 거부한 401 은 그 코드의 챌린지 하나를 싣는다 — sp-docs/plan/phase2-auth-member.md 의 M-25 다.
+	 *
+	 * <p>헤더의 값 목록이 그 하나와 같은지 본다 — 헤더가 둘이 되거나 다른 속성(예: {@code error_description})이
+	 * 붙으면 빨개진다. {@code MockMvc} 는 본문을 쓴 뒤에 단 헤더도 받으므로, 진입점이 본문보다 먼저 싣는지는
+	 * {@code SecurityErrorResponderTest} 가 내장 서버로 본다.
+	 */
+	@Test
+	@DisplayName("토큰 없이 인증 경로는 401 A001 이고 WWW-Authenticate 가 Bearer realm=\"sp\" 하나다")
+	void 토큰_없는_401_은_A001_의_챌린지_하나를_싣는다() throws Exception {
+		this.mockMvc.perform(get("/api/v1/members/me"))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.error.code").value("A001"))
+				.andExpect(header().stringValues(HttpHeaders.WWW_AUTHENTICATE, A001_챌린지));
+	}
+
+	/**
+	 * 필터가 거부한 토큰도 그 코드의 챌린지 하나다. 값은 예외의 종류가 아니라 코드를 따른다 — {@code b64token}
+	 * 문법 위반은 {@code A001} 이라 {@code error} 가 없다(프레임워크의 Bearer 진입점은 그 요청에
+	 * {@code error="invalid_token"} 을 낸다 — sp-docs/plan/phase1.md 의 D-55 가 쟀다).
+	 */
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("인증_경로에서_필터가_거부하는_토큰")
+	@DisplayName("거부되는 토큰을 실은 인증 경로의 401 은 그 코드의 WWW-Authenticate 하나를 싣는다")
+	void 거부되는_토큰의_401_은_그_코드의_챌린지_하나를_싣는다(String variant, String authorization, String code,
+			String challenge) throws Exception {
+		this.mockMvc.perform(get("/api/v1/members/me").header(HttpHeaders.AUTHORIZATION, authorization))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.error.code").value(code))
+				.andExpect(header().stringValues(HttpHeaders.WWW_AUTHENTICATE, challenge));
+	}
+
+	/** 각 줄의 코드는 sp-docs/api-contract.md §8.5 의 표, 챌린지는 같은 절의 「{@code WWW-Authenticate}」 표다. */
+	static Stream<Arguments> 인증_경로에서_필터가_거부하는_토큰() {
+		return Stream.of(
+				Arguments.of("b64token 문법 위반", "Bearer not!a!token", "A001", A001_챌린지),
+				Arguments.of("JWT 가 아닌 값", "Bearer notajwt", "A002", INVALID_TOKEN_챌린지),
+				Arguments.of("만료", "Bearer " + TestTokenFactory.expiredToken(ACCOUNT_ID, "USER"), "A003",
+						INVALID_TOKEN_챌린지));
+	}
+
+	/**
+	 * 무인증 경로에 실린 토큰을 필터가 거부한 401 도 싣는다 — 진입점은 요청의 경로로 가르지 않는다. 그 401 은
+	 * sp-docs/api-contract.md §8.5 의 「{@code WWW-Authenticate}」 가 싣는다고 정한 필터의 401 이다(같은 절의
+	 * 「무인증 경로에 실린 토큰」).
+	 */
+	@Test
+	@DisplayName("무인증 경로에 디코더가 거부하는 토큰을 실은 401 A002 도 WWW-Authenticate 하나를 싣는다")
+	void 무인증_경로에_실린_토큰을_거부한_401_도_챌린지를_싣는다() throws Exception {
+		this.mockMvc.perform(get("/api/v1/members/1").header(HttpHeaders.AUTHORIZATION, "Bearer notajwt"))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.error.code").value("A002"))
+				.andExpect(header().stringValues(HttpHeaders.WWW_AUTHENTICATE, INVALID_TOKEN_챌린지));
+	}
+
+	/**
+	 * {@code /internal/**} 의 키 거부도 진입점의 인가 실패를 지난다({@code InternalApiKeyFilter}) — 그 403 도
+	 * {@code WWW-Authenticate} 를 싣지 않는다 (sp-docs/api-contract.md §8.5 의 「{@code WWW-Authenticate}」).
+	 * sp-docs/plan/phase2-auth-member.md 의 M-25 다.
+	 */
+	@Test
+	@DisplayName("키 없는 /internal/** 의 403 A004 는 WWW-Authenticate 를 싣지 않는다")
+	void 키_없는_내부_API_의_403_은_챌린지를_싣지_않는다() throws Exception {
+		this.mockMvc.perform(post("/internal/v1/members/bulk"))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.error.code").value("A004"))
+				.andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));
 	}
 
 	// --- CORS (sp-docs/security.md §1.1) ---
@@ -533,9 +622,10 @@ class SecurityConfigTest {
 	}
 
 	/**
-	 * CORS 처리는 토큰 검사보다 앞이다 (sp-docs/security.md §1.1). 디코더가 거부하는 토큰을 실은 단순
-	 * 요청이 위와 같은 403 이다 — 토큰 검사가 앞이면 401 {@code A002} 가 된다. 유효한 토큰은 어느
-	 * 순서로든 토큰 검사를 지나므로 이 순서를 가리지 못한다.
+	 * CORS 처리는 토큰 검사보다 앞이다 (sp-docs/security.md §1.1). 디코더가 거부하는 토큰을 실어
+	 * preflight 없이 보낸 실제 요청(브라우저가 아닌 클라이언트의 꼴)이 위와 같은 403 이다 — 토큰 검사가
+	 * 앞이면 401 {@code A002} 가 된다. 유효한 토큰은 어느 순서로든 토큰 검사를 지나므로 이 순서를 가리지
+	 * 못한다.
 	 *
 	 * <p>핸들러와 요청 수 카운터에 닿지 않는다는 것은 여기서 단언하지 않는다 — 까닭은
 	 * sp-docs/plan/phase2-auth-member.md 의 AU-33 과 M-24 가 적는다.

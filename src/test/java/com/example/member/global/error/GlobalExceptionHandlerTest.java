@@ -49,7 +49,8 @@ import org.springframework.web.multipart.MultipartFile;
 
 /**
  * sp-docs/plan/phase1.md §5 M-02 의 "검증" 표와 sp-docs/conventions.md §6.1 의 예외-코드 표를
- * 테스트로 옮긴 것이다.
+ * 테스트로 옮긴 것이다. 토큰 인증의 거부가 싣는 {@code WWW-Authenticate} 는
+ * sp-docs/plan/phase2-auth-member.md 의 M-25 가 더했다.
  *
  * <p>M-02 에는 아직 컨트롤러가 없으므로 예외를 던질 대상을 이 테스트 안에 둔다. 중첩 클래스는
  * 컴포넌트 스캔 대상이 아니라 {@code @Import} 로 등록한다. {@code GlobalExceptionHandler} 는
@@ -78,8 +79,13 @@ class GlobalExceptionHandlerTest {
 	@Autowired
 	private MockMvc mockMvc;
 
+	/**
+	 * 토큰 인증의 거부가 아닌 {@code BusinessException} 의 응답은 {@code WWW-Authenticate} 를 싣지 않는다
+	 * (sp-docs/api-contract.md §8.5 의 「{@code WWW-Authenticate}」). 처리기가 403 이 아닌 4xx 에도 싣는 구현이
+	 * 여기서 빨개진다. 그 단언은 sp-docs/plan/phase2-auth-member.md 의 M-25 가 더했다.
+	 */
 	@Test
-	@DisplayName("BusinessException(M003) 은 409 와 M003 으로 변환된다")
+	@DisplayName("BusinessException(M003) 은 409 와 M003 으로 변환되고 WWW-Authenticate 를 싣지 않는다")
 	void 업무_예외_M003() throws Exception {
 		mockMvc.perform(get("/test/error/nickname-duplicated"))
 				.andExpect(status().isConflict())
@@ -87,7 +93,8 @@ class GlobalExceptionHandlerTest {
 				.andExpect(jsonPath("$.data").doesNotExist())
 				.andExpect(jsonPath("$.error.code").value("M003"))
 				.andExpect(jsonPath("$.error.message").value("이미 사용 중인 닉네임입니다."))
-				.andExpect(jsonPath("$.error.fieldErrors", hasSize(0)));
+				.andExpect(jsonPath("$.error.fieldErrors", hasSize(0)))
+				.andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));
 	}
 
 	@Test
@@ -99,13 +106,94 @@ class GlobalExceptionHandlerTest {
 				.andExpect(jsonPath("$.error.message").value("이미 프로필이 등록된 계정입니다."));
 	}
 
+	/**
+	 * 처리기가 낸 403 은 {@code WWW-Authenticate} 를 싣지 않는다 — 토큰을 거부한 것이 아니다
+	 * (sp-docs/api-contract.md §8.5 의 「{@code WWW-Authenticate}」). 처리기는 코드로 실으므로 대응표에 이 코드가
+	 * 들어가도 여기서 빨개진다. 그 단언은 sp-docs/plan/phase2-auth-member.md 의 M-25 가 더했다.
+	 */
 	@Test
-	@DisplayName("BusinessException(A004) 은 403 과 A004 로 변환된다")
+	@DisplayName("BusinessException(A004) 은 403 과 A004 로 변환되고 WWW-Authenticate 를 싣지 않는다")
 	void 업무_예외_A004() throws Exception {
 		mockMvc.perform(get("/test/error/access-denied"))
 				.andExpect(status().isForbidden())
 				.andExpect(jsonPath("$.error.code").value("A004"))
-				.andExpect(jsonPath("$.error.message").value("권한이 없습니다."));
+				.andExpect(jsonPath("$.error.message").value("권한이 없습니다."))
+				.andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));
+	}
+
+	/**
+	 * 인자 해석이 토큰을 거부한 {@code BusinessException} 은 그 코드의 챌린지 하나를 {@code WWW-Authenticate} 로
+	 * 싣는다 (sp-docs/api-contract.md §8.5) — sp-docs/plan/phase2-auth-member.md 의 M-25 가 이 줄에 그 거부를
+	 * 맡겼다. HTTP 로는 그 거부에 닿지 않아(필터가 먼저 끊는다 — 같은 정의) 처리기를 테스트 컨트롤러로 본다.
+	 * 헤더의 값 목록이 그 하나와 같은지 본다.
+	 *
+	 * <p>로그는 다른 {@code BusinessException} 과 같은 {@code warn} 하나다 — 이 갈래가 ERROR 경보를 만들면
+	 * 클라이언트의 흔한 실패가 원인이 서버에 있는 500 과 구별되지 않는다 (sp-docs/conventions.md §6.1).
+	 */
+	@Test
+	@DisplayName("BusinessException(A001) 은 401 A001 이고 WWW-Authenticate 가 Bearer realm=\"sp\" 하나이며 WARN 로그 하나만 남긴다")
+	void 토큰_인증의_거부는_챌린지_하나를_싣고_WARN_이다() throws Exception {
+		Logger handlerLogger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class);
+		ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		Level original = handlerLogger.getLevel();
+		// 수집 결과가 주변 설정에 좌우되지 않게 수준을 이 테스트 안에서 정한다
+		handlerLogger.setLevel(Level.TRACE);
+		handlerLogger.addAppender(appender);
+		try {
+			mockMvc.perform(get("/test/error/unauthorized"))
+					.andExpect(status().isUnauthorized())
+					.andExpect(jsonPath("$.success").value(false))
+					.andExpect(jsonPath("$.error.code").value("A001"))
+					.andExpect(jsonPath("$.error.message").value("인증이 필요합니다."))
+					.andExpect(header().stringValues(HttpHeaders.WWW_AUTHENTICATE, "Bearer realm=\"sp\""));
+		} finally {
+			handlerLogger.detachAppender(appender);
+			handlerLogger.setLevel(original);
+			appender.stop();
+		}
+
+		assertThat(수집된_수준(appender))
+				.as("WARN 하나여야 한다 — 비어 있으면 로그 수집이 안 된 것이고, ERROR 가 섞이면 이 갈래가 경보를 만든다")
+				.containsExactly(Level.WARN);
+	}
+
+	/**
+	 * {@code A002} 의 {@code BusinessException} 도 그 코드의 챌린지 하나를 싣는다 — 처리기는 대응표의 값을 싣는다
+	 * (sp-docs/api-contract.md §8.5 의 「{@code WWW-Authenticate}」). 처리기가 대응표를 읽지 않고 401 이면 한 글자를
+	 * 싣는 구현을 이 줄이 잡는다 — 위 {@code A001} 의 줄만으로는 그 구현이 드러나지 않는다.
+	 *
+	 * <p>sp-docs/plan/phase2-auth-member.md M-25 의 검증표 밖이다 — M-25 의 구현 중에 오케스트레이터가 더하기로
+	 * 정했다(2026-12-12). 그날 읽은 코드에서 처리기에 닿는 토큰 거부는 인자 해석의 {@code A001} 이었다. 로그는 위
+	 * 줄과 같은 {@code warn} 하나다.
+	 */
+	@Test
+	@DisplayName("BusinessException(A002) 은 401 A002 이고 WWW-Authenticate 가 Bearer realm=\"sp\", error=\"invalid_token\" 하나이며 WARN 로그 하나만 남긴다")
+	void 토큰_인증의_거부_A002_는_대응표의_챌린지_하나를_싣고_WARN_이다() throws Exception {
+		Logger handlerLogger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class);
+		ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		Level original = handlerLogger.getLevel();
+		// 수집 결과가 주변 설정에 좌우되지 않게 수준을 이 테스트 안에서 정한다
+		handlerLogger.setLevel(Level.TRACE);
+		handlerLogger.addAppender(appender);
+		try {
+			mockMvc.perform(get("/test/error/invalid-token"))
+					.andExpect(status().isUnauthorized())
+					.andExpect(jsonPath("$.success").value(false))
+					.andExpect(jsonPath("$.error.code").value("A002"))
+					.andExpect(jsonPath("$.error.message").value("유효하지 않은 토큰입니다."))
+					.andExpect(header().stringValues(HttpHeaders.WWW_AUTHENTICATE,
+							"Bearer realm=\"sp\", error=\"invalid_token\""));
+		} finally {
+			handlerLogger.detachAppender(appender);
+			handlerLogger.setLevel(original);
+			appender.stop();
+		}
+
+		assertThat(수집된_수준(appender))
+				.as("WARN 하나여야 한다 — 비어 있으면 로그 수집이 안 된 것이고, ERROR 가 섞이면 이 갈래가 경보를 만든다")
+				.containsExactly(Level.WARN);
 	}
 
 	@Test
@@ -464,6 +552,18 @@ class GlobalExceptionHandlerTest {
 		@GetMapping("/error/access-denied")
 		void accessDenied() {
 			throw new BusinessException(ErrorCode.ACCESS_DENIED);
+		}
+
+		/** 인자 해석이 인증이 없을 때 던지는 것과 같은 예외다 ({@code CurrentMemberArgumentResolver}). */
+		@GetMapping("/error/unauthorized")
+		void unauthorized() {
+			throw new BusinessException(ErrorCode.UNAUTHORIZED);
+		}
+
+		/** 처리기가 대응표의 값을 싣는지 보는 {@code A002} 다. */
+		@GetMapping("/error/invalid-token")
+		void invalidToken() {
+			throw new BusinessException(ErrorCode.INVALID_TOKEN);
 		}
 
 		@GetMapping("/error/rate-limited")
