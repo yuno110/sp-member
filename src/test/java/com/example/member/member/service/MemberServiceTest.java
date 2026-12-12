@@ -281,7 +281,7 @@ class MemberServiceTest {
 	 * (sp-docs/process/review-policy.md §4.1). 밟히는 제약은 흉내낸 예외가 아니라 H2 가 실제로
 	 * 거부한 {@code uk_member_*} 이고, 경합 상대의 행은 스텁 안에서 <b>정말로 커밋된다.</b>
 	 * {@code invocation.callRealMethod()} 는 쓸 수 없다 — Spring Data 리포지터리는 JDK 프록시라
-	 * {@code Cannot call abstract real method} 가 난다(§4.1).
+	 * {@code Cannot call abstract real method} 가 난다(sp-docs/review-cases.md §2.4).
 	 *
 	 * <p>재현하는 것은 "확인–커밋 사이의 창" 이다 — 사전 검사는 경합을 막지 못하고 최종 판정은
 	 * UNIQUE 제약이다 (sp-docs/api-contract.md §2.3). {@code register} 가 보는 사건의 순서는
@@ -430,7 +430,7 @@ class MemberServiceTest {
 					statement.setObject(4, now);
 					statement.setObject(5, now);
 					// 행 수를 버리면 SQL 이 어긋나 0행이 되었을 때 조용하다 — 밟을 제약이
-					// 없어지므로 아래 단언이 다시 반증 불가능해진다 (§4.1)
+					// 없어지므로 아래 단언이 다시 반증 불가능해진다 (sp-docs/process/review-policy.md §4.1)
 					assertThat(statement.executeUpdate())
 							.as("경합 상대의 행이 실제로 커밋돼야 한다")
 							.isEqualTo(1);
@@ -586,8 +586,7 @@ class MemberServiceTest {
 	 * 던지지 않아서</b>이고, 그래서 이것은 사실상 <b>경계 관측</b>이다. 반증 가능한 방향은 하나뿐이다
 	 * — 기준을 값 비교로 되돌리면 {@code BusinessException: 이미 사용 중인 닉네임입니다.} 로
 	 * 빨개진다(실측). <b>그 한 방향이면 된다</b>: sp-docs/process/review-policy.md §4.1 은 변이
-	 * 테스트를 증명이 아니라 반증 도구로 쓰라고 정하고, 중요한 변이 하나를 잡는 것 이상을
-	 * 요구하지 않는다.
+	 * 테스트를 증명이 아니라 반증 도구로 쓰라고 정한다.
 	 *
 	 * <p>닉네임 {@code abcde}·{@code ABCDE} 는 <b>2~10자 영문</b>이라
 	 * sp-docs/requirements/member.md §2 의 패턴을 지킨다 — 테스트용으로 꾸며낸 값이 아니라 HTTP
@@ -743,10 +742,10 @@ class MemberServiceTest {
 	 * 테스트가 0건이어서 결함이 리뷰 전까지 드러나지 않았다
 	 * (sp-docs/process/review-policy.md §4.1).
 	 *
-	 * <p><b>스텁은 타이밍만 만들고 효과는 실제로 낸다</b> (§4.1). 밟히는 제약은 흉내낸 예외가
+	 * <p><b>스텁은 타이밍만 만들고 효과는 실제로 낸다</b> (sp-docs/process/review-policy.md §4.1). 밟히는 제약은 흉내낸 예외가
 	 * 아니라 H2 가 실제로 거부한 {@code uk_member_nickname} 이고, 선점자의 행은 스텁 안에서
 	 * <b>정말로 커밋된다.</b> {@code invocation.callRealMethod()} 는 쓸 수 없다 — Spring Data
-	 * 리포지터리는 JDK 프록시라 {@code Cannot call abstract real method} 가 난다 (§4.1).
+	 * 리포지터리는 JDK 프록시라 {@code Cannot call abstract real method} 가 난다 (sp-docs/review-cases.md §2.4).
 	 *
 	 * <p><b>창을 여는 자리로 사전 검사 호출을 쓴다.</b> 그 자리가 "내 행을 읽은 뒤, UPDATE 가
 	 * 발행되기 전" 이고 그것이 §7 이 말하는 경합의 정의다. {@code flush} 를 seam 으로 쓰면 실제
@@ -829,7 +828,7 @@ class MemberServiceTest {
 					statement.setObject(4, now);
 					statement.setObject(5, now);
 					// 행 수를 버리면 SQL 이 어긋나 0행이 되었을 때 조용하다 — 밟을 제약이
-					// 없어지므로 위 단언이 다시 반증 불가능해진다 (§4.1)
+					// 없어지므로 위 단언이 다시 반증 불가능해진다 (sp-docs/process/review-policy.md §4.1)
 					assertThat(statement.executeUpdate())
 							.as("선점자의 행이 실제로 커밋돼야 한다")
 							.isEqualTo(1);
