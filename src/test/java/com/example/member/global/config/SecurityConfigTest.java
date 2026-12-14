@@ -51,7 +51,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 /**
  * sp-docs/plan/phase1.md §5 M-04 의 "검증" 표를 테스트로 옮긴 것이다. CORS 처리가 거부한 요청의
  * 응답은 sp-docs/plan/phase2-auth-member.md 의 M-24 가, 401 의 {@code WWW-Authenticate} 는 같은 계획의
- * M-25 가 더했다.
+ * M-25 가, {@code iss} 가 없거나 계약값과 글자가 다른 토큰의 응답은 같은 계획의 M-26 이 더했다.
  *
  * <p>업무 경로의 정본은 sp-docs/api-contract.md §3, 인프라 경로는 sp-docs/security.md §5.1.1,
  * 인증 실패 코드의 경계는 sp-docs/api-contract.md §8.5 다.
@@ -231,7 +231,7 @@ class SecurityConfigTest {
 
 	/**
 	 * <b>기대값을 리터럴로 적는다.</b> 구현의 상수를 기대값 자리에 쓰면 그 상수를 자기 자신과
-	 * 견주는 것이 되어 어떤 값이어도 통과한다. 발급은 auth 하나이고 검증은 member·board 둘이므로
+	 * 견주는 것이 되어 어떤 값이어도 통과한다. member 가 검증하는 토큰은 auth 가 발급하므로
 	 * (sp-docs/api-contract.md §6) 이 두 값이 어긋나면 auth 가 발급한 토큰이 전부 거부된다.
 	 */
 	@Test
@@ -333,6 +333,44 @@ class SecurityConfigTest {
 	void iss_불일치는_A002() throws Exception {
 		assertAuthFailure("Bearer " + TestTokenFactory.tokenIssuedBy("other-issuer", ACCOUNT_ID, "USER"),
 				"A002", "유효하지 않은 토큰입니다.");
+	}
+
+	/**
+	 * {@code iss} 가 없거나 계약값과 글자가 하나라도 다른 토큰도 {@code A002} 다 — 대소문자·공백도 다른 글자다
+	 * (sp-docs/api-contract.md §6 의 {@code iss} 줄). sp-docs/plan/phase2-auth-member.md 의 M-26 검증표이고, 그 밖의
+	 * claim 은 계약대로다. 디코더 검사({@link ClaimContractValidator})가 거부하므로 필터의 401 이고, 그 401 은 챌린지
+	 * 하나를 싣는다 (sp-docs/api-contract.md §8.5 의 「{@code WWW-Authenticate}」).
+	 *
+	 * <p>줄마다 판정을 느슨하게 하는 꼴을 잡는다 — 어느 줄이 어느 판정을 잡는지는 {@link #계약_밖의_iss()} 가 적는다.
+	 * 다른 값은 위 {@link #iss_불일치는_A002()} 가 본다.
+	 */
+	@ParameterizedTest(name = "iss 가 {0}")
+	@MethodSource("계약_밖의_iss")
+	@DisplayName("iss 가 없거나 계약값과 글자가 다른 토큰은 401 A002 이고 WWW-Authenticate 하나를 싣는다")
+	void iss_가_없거나_글자가_다르면_A002(String variant, String issuer) throws Exception {
+		this.mockMvc.perform(get("/test/current-member").header(HttpHeaders.AUTHORIZATION,
+						"Bearer " + TestTokenFactory.tokenIssuedBy(issuer, ACCOUNT_ID, "USER")))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.success").value(false))
+				.andExpect(jsonPath("$.error.code").value("A002"))
+				.andExpect(jsonPath("$.error.message").value("유효하지 않은 토큰입니다."))
+				.andExpect(header().stringValues(HttpHeaders.WWW_AUTHENTICATE, INVALID_TOKEN_챌린지));
+	}
+
+	/**
+	 * 각 줄의 {@code iss}({@code null} 이면 싣지 않는다)와 그 줄이 잡는 판정이다. 포함만 보는 판정(예: {@code contains})은
+	 * 끝 공백 줄과 URL 꼴 줄이 함께 잡는다.
+	 */
+	static Stream<Arguments> 계약_밖의_iss() {
+		return Stream.of(
+				// 값이 있을 때만 보는 판정
+				Arguments.of("없음", null),
+				// 대소문자를 접어 견주는 판정
+				Arguments.of("대소문자만 다름", "AUTH-SERVICE"),
+				// 끝 공백을 다듬어 견주는 판정(예: trim)과 앞부분만 견주는 판정(예: startsWith)
+				Arguments.of("끝 공백", "auth-service "),
+				// 뒷부분만 견주는 판정(예: endsWith)
+				Arguments.of("URL 꼴", "https://auth-service"));
 	}
 
 	/**

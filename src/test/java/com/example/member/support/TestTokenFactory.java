@@ -94,7 +94,10 @@ public final class TestTokenFactory {
 				expiresAt.minus(ACCESS_TOKEN_VALIDITY), expiresAt);
 	}
 
-	/** 서명은 이 키 페어로 맞지만 {@code iss} 가 계약값이 아닌 토큰. */
+	/**
+	 * 서명은 이 키 페어로 맞지만 {@code iss} 가 계약값이 아닌 토큰. 주어진 문자열을 그대로 싣고, {@code null} 이면
+	 * {@code iss} 를 싣지 않는다.
+	 */
 	public static String tokenIssuedBy(String issuer, long accountId, String role) {
 		Instant issuedAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
 		return sign(issuer, String.valueOf(accountId), role, issuedAt, issuedAt.plus(ACCESS_TOKEN_VALIDITY));
@@ -150,9 +153,12 @@ public final class TestTokenFactory {
 
 		JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
 				.subject(subject)
-				.issuer(issuer)
 				.issuedAt(issuedAt)
 				.expiresAt(expiresAt);
+		// null 이면 그 claim 을 싣지 않는다 — 빌더는 null 값을 받지 않는다(IllegalArgumentException)
+		if (issuer != null) {
+			claims.issuer(issuer);
+		}
 		if (role != null) {
 			claims.claim(CONTRACT_CLAIM_ROLE, role);
 		}
